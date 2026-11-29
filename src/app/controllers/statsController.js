@@ -51,3 +51,49 @@ export const getExcerciseStats = async (req, res) => {
     });
   }
 };
+
+export const getDashboardStats = async (_req, res) => {
+  try {
+    const [totalsResult, difficultyResult, recentRoutinesResult] =
+      await Promise.all([
+        pool.query(`
+          SELECT
+            (SELECT COUNT(*) FROM users)::int AS "totalUsers",
+            (SELECT COUNT(*) FROM skills)::int AS "totalExercises",
+            (SELECT COUNT(*) FROM workout_routines)::int AS "totalRoutines",
+            (SELECT COUNT(*) FROM workout_routine_exercises)::int AS "exercisesInRoutines"
+        `),
+        pool.query(`
+          SELECT dificultad AS difficulty, COUNT(*)::int AS total
+          FROM skills
+          WHERE dificultad IS NOT NULL AND BTRIM(dificultad) <> ''
+          GROUP BY dificultad
+          ORDER BY total DESC, dificultad ASC
+        `),
+        pool.query(`
+          SELECT
+            r.id,
+            r.name,
+            r.difficulty,
+            r.created_at AS "createdAt",
+            COUNT(re.exercise_id)::int AS exercises
+          FROM workout_routines r
+          LEFT JOIN workout_routine_exercises re ON re.routine_id = r.id
+          GROUP BY r.id
+          ORDER BY r.created_at DESC
+          LIMIT 5
+        `),
+      ]);
+
+    return res.status(200).json({
+      ...totalsResult.rows[0],
+      exercisesByDifficulty: difficultyResult.rows,
+      recentRoutines: recentRoutinesResult.rows,
+    });
+  } catch (error) {
+    console.error("Error al consultar el resumen del dashboard:", error);
+    return res.status(500).json({
+      message: "No se pudieron obtener las estadísticas del dashboard.",
+    });
+  }
+};

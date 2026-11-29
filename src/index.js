@@ -5,6 +5,7 @@ import authRoutes from "./app/routes/auth.routes.js";
 import taskRoutes from "./app/routes/task.routes.js";
 import statsRoutes from "./app/routes/stats.routes.js";
 import workoutRoutes from "./app/routes/workout.routes.js";
+import routineRoutes from "./app/routes/routine.routes.js";
 
 const app = express();
 const port = Number(process.env.PORT) || 3000;
@@ -24,6 +25,7 @@ app.use("/auth", authRoutes);
 app.use("/exercises", taskRoutes);
 app.use("/stats", statsRoutes);
 app.use("/workouts", workoutRoutes);
+app.use("/routines", routineRoutes);
 
 const startServer = async () => {
   const client = await pool.connect();
@@ -42,6 +44,26 @@ const startServer = async () => {
   await pool.query(
     "CREATE INDEX IF NOT EXISTS workouts_user_date_idx ON workouts (user_id, date DESC)",
   );
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS workout_routines (
+      id UUID PRIMARY KEY,
+      name TEXT NOT NULL,
+      difficulty TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS workout_routine_exercises (
+      routine_id UUID NOT NULL REFERENCES workout_routines(id) ON DELETE CASCADE,
+      exercise_id INTEGER NOT NULL REFERENCES skills(id) ON DELETE RESTRICT,
+      position INTEGER NOT NULL CHECK (position >= 0),
+      sets INTEGER NOT NULL CHECK (sets BETWEEN 1 AND 20),
+      reps INTEGER NOT NULL CHECK (reps BETWEEN 1 AND 100),
+      PRIMARY KEY (routine_id, position),
+      UNIQUE (routine_id, exercise_id)
+    )
+  `);
   app.listen(port, () => {
     console.log(`Server is running on port ${port}`);
   });
