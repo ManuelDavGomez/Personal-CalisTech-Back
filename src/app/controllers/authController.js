@@ -6,8 +6,10 @@ import dotenv from "dotenv";
 dotenv.config();
 
 const sessionCookie = (token, maxAge) => {
-  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
-  return `routesthenics_session=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}${secure}`;
+  const isProduction = process.env.NODE_ENV === "production";
+  const sameSite = isProduction ? "None" : "Lax";
+  const secure = isProduction ? "; Secure" : "";
+  return `routesthenics_session=${token}; HttpOnly; SameSite=${sameSite}; Path=/; Max-Age=${maxAge}${secure}`;
 };
 
 export const getCurrentUser = async (req, res) => {
@@ -105,7 +107,9 @@ export const loginUser = async (req, res) => {
         email: user.email,
         role: user.role || "user",
       },
-      process.env.ROUTESTHENICS_SECRET_KEY || process.env.JWT_SECRET || "dev-secret",
+      process.env.ROUTESTHENICS_SECRET_KEY ||
+        process.env.JWT_SECRET ||
+        "dev-secret",
       {
         expiresIn: "1h",
       },
@@ -129,4 +133,3 @@ export const loginUser = async (req, res) => {
     });
   }
 };
-
