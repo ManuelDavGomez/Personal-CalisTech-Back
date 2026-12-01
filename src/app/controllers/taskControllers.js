@@ -30,6 +30,8 @@ const parseExerciseInput = (body) => {
     categorias: parseCommaSeparatedList(body.categorias),
     pasos: parseCommaSeparatedList(body.pasos),
     materiales: parseCommaSeparatedList(body.materiales),
+    progresiones: parseCommaSeparatedList(body.progresiones),
+    variantes: parseCommaSeparatedList(body.variantes),
   };
   if (Object.values(parsedLists).some((value) => value === null)) return null;
 
@@ -42,6 +44,8 @@ const parseExerciseInput = (body) => {
     JSON.stringify(parsedLists.pasos),
     body.descripcion || "",
     JSON.stringify(parsedLists.materiales),
+    JSON.stringify(parsedLists.progresiones),
+    JSON.stringify(parsedLists.variantes),
   ];
 };
 
@@ -66,23 +70,50 @@ export const getExercises = async (req, res) => {
     }
 
     if (musculos) {
-      values.push(JSON.stringify([musculos]));
-      query += ` AND musculos @> $${values.length}::jsonb`;
+      values.push(musculos.trim().toLowerCase());
+      query += ` AND EXISTS (
+        SELECT 1
+        FROM jsonb_array_elements_text(
+          CASE
+            WHEN jsonb_typeof(musculos) = 'array' THEN musculos
+            ELSE '[]'::jsonb
+          END
+        ) AS muscle(value)
+        WHERE LOWER(BTRIM(muscle.value)) = $${values.length}
+      )`;
     }
 
     if (dificultad) {
-      values.push(dificultad);
-      query += ` AND dificultad = $${values.length}`;
+      values.push(dificultad.trim().toLowerCase());
+      query += ` AND LOWER(BTRIM(dificultad)) = $${values.length}`;
     }
 
     if (categoria) {
-      values.push(JSON.stringify([categoria]));
-      query += ` AND categorias @> $${values.length}::jsonb`;
+      values.push(categoria.trim().toLowerCase());
+      query += ` AND EXISTS (
+        SELECT 1
+        FROM jsonb_array_elements_text(
+          CASE
+            WHEN jsonb_typeof(categorias) = 'array' THEN categorias
+            ELSE '[]'::jsonb
+          END
+        ) AS category(value)
+        WHERE LOWER(BTRIM(category.value)) = $${values.length}
+      )`;
     }
 
     if (material) {
-      values.push(JSON.stringify([material]));
-      query += ` AND materiales @> $${values.length}::jsonb`;
+      values.push(material.trim().toLowerCase());
+      query += ` AND EXISTS (
+        SELECT 1
+        FROM jsonb_array_elements_text(
+          CASE
+            WHEN jsonb_typeof(materiales) = 'array' THEN materiales
+            ELSE '[]'::jsonb
+          END
+        ) AS material(value)
+        WHERE LOWER(BTRIM(material.value)) = $${values.length}
+      )`;
     }
 
     query += ` ORDER BY nombre ASC`;
@@ -120,9 +151,34 @@ export const getExercises = async (req, res) => {
 
 export const getExerciseFilters = async (_req, res) => {
   try {
-    const [categoriesResult, materialsResult] = await Promise.all([
+    const [
+      musclesResult,
+      difficultiesResult,
+      categoriesResult,
+      materialsResult,
+    ] = await Promise.all([
       pool.query(`
-        SELECT DISTINCT category.value AS value
+        SELECT MIN(BTRIM(muscle.value)) AS value
+        FROM skills s
+        CROSS JOIN LATERAL jsonb_array_elements_text(
+          CASE
+            WHEN jsonb_typeof(s.musculos) = 'array' THEN s.musculos
+            ELSE '[]'::jsonb
+          END
+        ) AS muscle(value)
+        WHERE BTRIM(muscle.value) <> ''
+        GROUP BY LOWER(BTRIM(muscle.value))
+        ORDER BY value
+      `),
+      pool.query(`
+        SELECT MIN(BTRIM(dificultad)) AS value
+        FROM skills
+        WHERE dificultad IS NOT NULL AND BTRIM(dificultad) <> ''
+        GROUP BY LOWER(BTRIM(dificultad))
+        ORDER BY value
+      `),
+      pool.query(`
+        SELECT MIN(BTRIM(category.value)) AS value
         FROM skills s
         CROSS JOIN LATERAL jsonb_array_elements_text(
           CASE
@@ -131,10 +187,11 @@ export const getExerciseFilters = async (_req, res) => {
           END
         ) AS category(value)
         WHERE BTRIM(category.value) <> ''
-        ORDER BY category.value
+        GROUP BY LOWER(BTRIM(category.value))
+        ORDER BY value
       `),
       pool.query(`
-        SELECT DISTINCT material.value AS value
+        SELECT MIN(BTRIM(material.value)) AS value
         FROM skills s
         CROSS JOIN LATERAL jsonb_array_elements_text(
           CASE
@@ -143,18 +200,21 @@ export const getExerciseFilters = async (_req, res) => {
           END
         ) AS material(value)
         WHERE BTRIM(material.value) <> ''
-        ORDER BY material.value
+        GROUP BY LOWER(BTRIM(material.value))
+        ORDER BY value
       `),
     ]);
 
     res.json({
+      musculos: musclesResult.rows.map((row) => row.value),
+      dificultades: difficultiesResult.rows.map((row) => row.value),
       categorias: categoriesResult.rows.map((row) => row.value),
       materiales: materialsResult.rows.map((row) => row.value),
     });
   } catch (error) {
     console.error("Error obteniendo filtros de ejercicios:", error);
     res.status(500).json({
-      message: "No se pudieron obtener las categorías y materiales.",
+      message: "No se pudieron obtener las opciones de filtros.",
     });
   }
 };
@@ -171,8 +231,8 @@ export const createTask = async (req, res) => {
   try {
     const newTask = await pool.query(
       `INSERT INTO skills
-      (nombre, musculos, dificultad, url_img, categorias, pasos, descripcion, materiales)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      (nombre, musculos, dificultad, url_img, categorias, pasos, descripcion, materiales, progresiones, variantes)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
       RETURNING *`,
       values,
     );
@@ -202,7 +262,8 @@ export const updateTask = async (req, res) => {
     const result = await pool.query(
       `UPDATE skills
        SET nombre = $2, musculos = $3, dificultad = $4, url_img = $5,
-           categorias = $6, pasos = $7, descripcion = $8, materiales = $9
+           categorias = $6, pasos = $7, descripcion = $8, materiales = $9,
+           progresiones = $10, variantes = $11
        WHERE id = $1
        RETURNING *`,
       [id, ...values],

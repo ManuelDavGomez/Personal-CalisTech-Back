@@ -31,6 +31,11 @@ const startServer = async () => {
   const client = await pool.connect();
   client.release();
   await pool.query(`
+    ALTER TABLE skills
+      ADD COLUMN IF NOT EXISTS progresiones JSONB NOT NULL DEFAULT '[]'::jsonb,
+      ADD COLUMN IF NOT EXISTS variantes JSONB NOT NULL DEFAULT '[]'::jsonb
+  `);
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS workouts (
       id UUID PRIMARY KEY,
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -73,3 +78,8 @@ startServer().catch((error) => {
   console.error("No se pudo iniciar el servidor o preparar la base de datos:", error);
   process.exit(1);
 });
+
+if (process.env.NODE_ENV !== "production") {
+  const PORT = process.env.PORT || 3000;
+  app.listen(PORT, () => console.log(`Servidor en puerto ${PORT}`));
+}
