@@ -6,6 +6,7 @@ import taskRoutes from "./app/routes/task.routes.js";
 import statsRoutes from "./app/routes/stats.routes.js";
 import workoutRoutes from "./app/routes/workout.routes.js";
 import routineRoutes from "./app/routes/routine.routes.js";
+import adminRoutes from "./app/routes/admin.routes.js";
 
 const app = express();
 const port = Number(process.env.PORT) || 3000;
@@ -26,6 +27,7 @@ app.use("/exercises", taskRoutes);
 app.use("/stats", statsRoutes);
 app.use("/workouts", workoutRoutes);
 app.use("/routines", routineRoutes);
+app.use("/admin", adminRoutes);
 
 const startServer = async () => {
   const client = await pool.connect();
