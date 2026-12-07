@@ -12,7 +12,14 @@ const isRoutineExercise = (exercise) =>
   exercise.sets <= 20 &&
   Number.isInteger(exercise.reps) &&
   exercise.reps >= 1 &&
-  exercise.reps <= 100;
+  exercise.reps <= 100 &&
+  (exercise.targetType === undefined ||
+    exercise.targetType === "reps" ||
+    exercise.targetType === "duration") &&
+  (exercise.targetType !== "duration" ||
+    (Number.isInteger(exercise.durationSeconds) &&
+      exercise.durationSeconds >= 1 &&
+      exercise.durationSeconds <= 600));
 
 const isValidRoutine = (routine) =>
   routine &&
@@ -43,7 +50,9 @@ const routineSelect = `
                'image', COALESCE(s.url_img, ''),
                'muscles', COALESCE(s.musculos, '[]'::jsonb),
                'sets', re.sets,
-               'reps', re.reps
+               'reps', re.reps,
+               'targetType', re.target_type,
+               'durationSeconds', re.duration_seconds
              ) ORDER BY re.position
            ) FILTER (WHERE re.position IS NOT NULL),
            '[]'::json
@@ -79,9 +88,17 @@ const writeRoutineExercises = async (client, routineId, exercises) => {
   for (const [position, exercise] of exercises.entries()) {
     await client.query(
       `INSERT INTO workout_routine_exercises
-         (routine_id, exercise_id, position, sets, reps)
-       VALUES ($1, $2, $3, $4, $5)`,
-      [routineId, Number(exercise.id), position, exercise.sets, exercise.reps],
+         (routine_id, exercise_id, position, sets, reps, target_type, duration_seconds)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [
+        routineId,
+        Number(exercise.id),
+        position,
+        exercise.sets,
+        exercise.reps,
+        exercise.targetType || "reps",
+        exercise.targetType === "duration" ? exercise.durationSeconds : null,
+      ],
     );
   }
 };
@@ -206,6 +223,11 @@ export const deleteRoutine = async (req, res) => {
     }
     res.status(204).end();
   } catch (error) {
+    if (error.code === "23503" && error.constraint === "training_program_phases_routine_id_fkey") {
+      return res.status(409).json({
+        message: "No se puede eliminar esta rutina porque está vinculada a un programa.",
+      });
+    }
     console.error("Error al eliminar rutina:", error);
     res.status(500).json({ message: "No se pudo eliminar la rutina" });
   }

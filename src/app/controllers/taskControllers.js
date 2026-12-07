@@ -11,6 +11,61 @@ const parseCommaSeparatedList = (value) => {
   return items.map((item) => item.trim()).filter(Boolean);
 };
 
+const parseLineSeparatedList = (value) => {
+  if (value === undefined || value === null || value === "") return [];
+
+  const items = typeof value === "string" ? value.split(/\r?\n/) : value;
+  if (!Array.isArray(items) || !items.every((item) => typeof item === "string")) {
+    return null;
+  }
+
+  return items.map((item) => item.trim()).filter(Boolean);
+};
+
+const isSupportedVideoUrl = (value) => {
+  if (value === undefined || value === null || value.trim() === "") return true;
+
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:") return false;
+
+    const hostname = url.hostname.toLowerCase();
+    if (
+      hostname === "youtu.be" ||
+      hostname === "youtube.com" ||
+      hostname === "www.youtube.com" ||
+      hostname === "m.youtube.com"
+    ) {
+      const videoId =
+        hostname === "youtu.be"
+          ? url.pathname.split("/").filter(Boolean)[0]
+          : url.searchParams.get("v") ||
+            url.pathname.match(/^\/(?:embed|shorts)\/([A-Za-z0-9_-]{11})\/?$/)?.[1];
+      return typeof videoId === "string" && /^[A-Za-z0-9_-]{11}$/.test(videoId);
+    }
+
+    if (
+      hostname === "vimeo.com" ||
+      hostname === "www.vimeo.com" ||
+      hostname === "player.vimeo.com"
+    ) {
+      const videoId =
+        hostname === "player.vimeo.com"
+          ? url.pathname.match(/^\/video\/(\d+)\/?$/)?.[1]
+          : url.pathname.match(/^\/(\d+)\/?$/)?.[1];
+      return typeof videoId === "string";
+    }
+
+    return false;
+  } catch {
+    return false;
+  }
+};
+
+const hasUnsupportedVideoUrl = (body) =>
+  typeof body?.video_url === "string" &&
+  !isSupportedVideoUrl(body.video_url);
+
 const parseExerciseInput = (body) => {
   if (
     typeof body !== "object" ||
@@ -20,7 +75,9 @@ const parseExerciseInput = (body) => {
     typeof body.dificultad !== "string" ||
     body.dificultad.trim().length === 0 ||
     (body.url_img !== undefined && typeof body.url_img !== "string") ||
-    (body.descripcion !== undefined && typeof body.descripcion !== "string")
+    (body.descripcion !== undefined && typeof body.descripcion !== "string") ||
+    (body.video_url !== undefined && typeof body.video_url !== "string") ||
+    !isSupportedVideoUrl(body.video_url)
   ) {
     return null;
   }
@@ -32,6 +89,9 @@ const parseExerciseInput = (body) => {
     materiales: parseCommaSeparatedList(body.materiales),
     progresiones: parseCommaSeparatedList(body.progresiones),
     variantes: parseCommaSeparatedList(body.variantes),
+    beneficios: parseLineSeparatedList(body.beneficios),
+    consejos: parseLineSeparatedList(body.consejos),
+    errores_comunes: parseLineSeparatedList(body.errores_comunes),
   };
   if (Object.values(parsedLists).some((value) => value === null)) return null;
 
@@ -46,6 +106,10 @@ const parseExerciseInput = (body) => {
     JSON.stringify(parsedLists.materiales),
     JSON.stringify(parsedLists.progresiones),
     JSON.stringify(parsedLists.variantes),
+    JSON.stringify(parsedLists.beneficios),
+    JSON.stringify(parsedLists.consejos),
+    JSON.stringify(parsedLists.errores_comunes),
+    body.video_url?.trim() || "",
   ];
 };
 
@@ -221,6 +285,12 @@ export const getExerciseFilters = async (_req, res) => {
 
 
 export const createTask = async (req, res) => {
+  if (hasUnsupportedVideoUrl(req.body)) {
+    return res.status(400).json({
+      message: "El video debe ser un enlace HTTPS válido de YouTube o Vimeo.",
+    });
+  }
+
   const values = parseExerciseInput(req.body);
   if (!values) {
     return res.status(400).json({
@@ -231,8 +301,9 @@ export const createTask = async (req, res) => {
   try {
     const newTask = await pool.query(
       `INSERT INTO skills
-      (nombre, musculos, dificultad, url_img, categorias, pasos, descripcion, materiales, progresiones, variantes)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+      (nombre, musculos, dificultad, url_img, categorias, pasos, descripcion,
+       materiales, progresiones, variantes, beneficios, consejos, errores_comunes, video_url)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
       RETURNING *`,
       values,
     );
@@ -251,6 +322,12 @@ export const updateTask = async (req, res) => {
     return res.status(400).json({ message: "El identificador del ejercicio no es válido." });
   }
 
+  if (hasUnsupportedVideoUrl(req.body)) {
+    return res.status(400).json({
+      message: "El video debe ser un enlace HTTPS válido de YouTube o Vimeo.",
+    });
+  }
+
   const values = parseExerciseInput(req.body);
   if (!values) {
     return res.status(400).json({
@@ -263,7 +340,8 @@ export const updateTask = async (req, res) => {
       `UPDATE skills
        SET nombre = $2, musculos = $3, dificultad = $4, url_img = $5,
            categorias = $6, pasos = $7, descripcion = $8, materiales = $9,
-           progresiones = $10, variantes = $11
+           progresiones = $10, variantes = $11, beneficios = $12,
+           consejos = $13, errores_comunes = $14, video_url = $15
        WHERE id = $1
        RETURNING *`,
       [id, ...values],
