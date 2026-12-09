@@ -5,6 +5,7 @@ import {
   deleteProgram,
   enrollProgram,
   getPrograms,
+  leaveProgram,
   resetProgram,
   updateProgram,
 } from "../controllers/programController.js";
@@ -19,5 +20,6 @@ router.delete("/:id", verifyToken, isAdmin, deleteProgram);
 router.post("/:id/enroll", verifyToken, enrollProgram);
 router.post("/:id/phases/:phaseId/complete", verifyToken, completeProgramPhase);
 router.post("/:id/reset", verifyToken, resetProgram);
+router.delete("/:id/enrollment", verifyToken, leaveProgram);
 
 export default router;

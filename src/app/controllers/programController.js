@@ -588,3 +588,44 @@ export const resetProgram = async (req, res) => {
     client.release();
   }
 };
+
+export const leaveProgram = async (req, res) => {
+  if (!isUuid(req.params.id)) {
+    return res.status(400).json({ message: "El identificador del programa no es válido" });
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const { rows } = await client.query(
+      `SELECT user_id
+       FROM training_program_enrollments
+       WHERE user_id = $1 AND program_id = $2
+       FOR UPDATE`,
+      [req.user.id, req.params.id],
+    );
+    if (rows.length === 0) {
+      await client.query("ROLLBACK");
+      return res.status(404).json({ message: "No estás inscrito en este programa." });
+    }
+
+    await client.query(
+      `DELETE FROM training_program_phase_completions
+       WHERE user_id = $1 AND program_id = $2`,
+      [req.user.id, req.params.id],
+    );
+    await client.query(
+      `DELETE FROM training_program_enrollments
+       WHERE user_id = $1 AND program_id = $2`,
+      [req.user.id, req.params.id],
+    );
+    await client.query("COMMIT");
+    res.status(204).end();
+  } catch (error) {
+    await client.query("ROLLBACK");
+    console.error("Error al abandonar programa:", error);
+    res.status(500).json({ message: "No se pudo abandonar el programa" });
+  } finally {
+    client.release();
+  }
+};
