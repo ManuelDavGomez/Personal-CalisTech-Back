@@ -2,6 +2,7 @@ import { pool } from "../database/connection.js";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import dotenv from "dotenv";
+import { loginSchema, registerSchema } from "../schemas/authSchema.js";
 
 dotenv.config();
 
@@ -43,40 +44,77 @@ const ensureRoleColumn = async () => {
 };
 
 export const registerUser = async (req, res) => {
+  let client;
   try {
-    const { username, email, password } = req.body;
+    const validation = registerSchema.safeParse(req.body);
+    if (!validation.success) {
+      return res.status(400).json({
+        message: validation.error.issues[0]?.message ?? "Datos inválidos",
+      });
+    }
+    const { username, email, password } = validation.data;
 
     await ensureRoleColumn();
 
-    const UserExists = await pool.query(
-      "SELECT * FROM users WHERE email = $1",
+    const hashedPassword = await bcrypt.hash(password, 10);
+    client = await pool.connect();
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(716205, 1)");
+
+    const existingUsername = await client.query(
+      "SELECT 1 FROM users WHERE LOWER(BTRIM(username)) = LOWER($1) LIMIT 1",
+      [username],
+    );
+    if (existingUsername.rows.length > 0) {
+      await client.query("ROLLBACK");
+      return res
+        .status(400)
+        .json({ message: "El nombre de usuario ya está registrado" });
+    }
+
+    const existingEmail = await client.query(
+      "SELECT 1 FROM users WHERE email = $1 LIMIT 1",
       [email],
     );
-
-    if (UserExists.rows.length > 0) {
+    if (existingEmail.rows.length > 0) {
+      await client.query("ROLLBACK");
       return res.status(400).json({ message: "El email ya está registrado" });
     }
 
-    const hashedPassword = await bcrypt.hash(password, 10);
-
-    const result = await pool.query(
+    const result = await client.query(
       "INSERT INTO users (username, email, password, role) VALUES ($1, $2, $3, 'user') RETURNING id, username, email, role",
       [username, email, hashedPassword],
     );
 
-    res.status(201).json({
+    await client.query("COMMIT");
+    return res.status(201).json({
       message: "Usuario registrado exitosamente",
       user: result.rows[0],
     });
   } catch (error) {
+    if (client) {
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackError) {
+        console.error("Error al revertir el registro:", rollbackError);
+      }
+    }
     console.error("Error al registrar usuario:", error);
-    res.status(500).json({ message: "Error interno del servidor" });
+    return res.status(500).json({ message: "Error interno del servidor" });
+  } finally {
+    client?.release();
   }
 };
 
 export const loginUser = async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const validation = loginSchema.safeParse(req.body);
+    if (!validation.success) {
+      return res.status(400).json({
+        error: validation.error.issues[0]?.message ?? "Datos inválidos",
+      });
+    }
+    const { email, password } = validation.data;
 
     await ensureRoleColumn();
 
